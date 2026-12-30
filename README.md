@@ -46,14 +46,22 @@ chat reply are yours to design from the effects' outputs.
      ```
    - Copy the **Client ID** and **Client Secret**.
 2. **Download** `musicToMyEars.js` from the [latest release](../../releases/latest).
-3. In Firebot, go to **Settings → Scripts → Manage Startup Scripts → Add New Script** and select
-   the downloaded file.
+3. In Firebot, go to **Settings → Plugins & Scripts → Install From File** and select the downloaded
+   file. (Before Firebot 5.67: **Settings → Scripts → Manage Startup Scripts → Add New Script**.)
 4. Open the script's settings, paste your **Client ID** and **Client Secret**, and save. Then
    **fully restart Firebot**, since the credentials are read when the integration registers at
    startup.
 5. Go to **Settings → Integrations**, find **Music to My Ears (Spotify)**, and **Link** your
    account. Authorize in the browser and you'll be redirected back, with the integration showing as
    connected.
+
+### Updating
+
+In **Settings → Plugins & Scripts**, open the menu on **Music to My Ears**, choose **Update**, and
+select the new `musicToMyEars.js`. Your settings carry over.
+
+Don't use **Install From File** to update: it adds a second copy with blank settings, and only one
+copy can run. If that happens, remove the blank copy, keep the plugin file, and restart Firebot.
 
 ## Configuration (script settings page)
 
