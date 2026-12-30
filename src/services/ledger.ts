@@ -12,6 +12,8 @@
 interface LedgerEntry {
   requestedBy: string;
   ts: number;
+  /** Set once the write is taken back, so a later undo never restores it. */
+  undone?: boolean;
 }
 
 const entries = new Map<string, LedgerEntry>();
@@ -43,26 +45,46 @@ export function userArtistKey(username: string, artistId: string): string {
  * cooldown disabled skipped writing artist keys, tracks queued through it would
  * not count toward a stricter effect's window, silently punching a hole in it.
  * Windows gate reads only.
+ *
+ * Returns an undo, for a track that turns out not to have been queued. It puts
+ * back whatever each key held before, and leaves alone any key a later request
+ * has since overwritten.
  */
 export function record(
   uri: string,
   requestedBy: string,
   primaryArtistId?: string,
   now: number = Date.now()
-): void {
+): () => void {
   const entry: LedgerEntry = { requestedBy, ts: now };
-  entries.set(trackKey(uri), entry);
-
-  if (!primaryArtistId) {
-    return;
+  const keys = [trackKey(uri)];
+  if (primaryArtistId) {
+    keys.push(artistKey(primaryArtistId));
   }
-  entries.set(artistKey(primaryArtistId), entry);
   // A blank requester means a non-user trigger (a timer, a startup event). Those
   // must not share one `user-artist::<id>` bucket, so no per-requester key is
   // written and the per-requester gate never fires for them.
-  if (requestedBy) {
-    entries.set(userArtistKey(requestedBy, primaryArtistId), entry);
+  if (primaryArtistId && requestedBy) {
+    keys.push(userArtistKey(requestedBy, primaryArtistId));
   }
+
+  const previous = keys.map((key) => entries.get(key));
+  keys.forEach((key) => entries.set(key, entry));
+
+  return () => {
+    entry.undone = true;
+    keys.forEach((key, i) => {
+      if (entries.get(key) !== entry) {
+        return;
+      }
+      const before = previous[i];
+      if (before && !before.undone) {
+        entries.set(key, before);
+      } else {
+        entries.delete(key);
+      }
+    });
+  };
 }
 
 /**

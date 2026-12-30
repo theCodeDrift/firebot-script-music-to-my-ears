@@ -4,10 +4,13 @@ import { ErrorReason, Track } from "../shared/types";
 import {
   SpotifyCurrentlyPlayingResponse,
   SpotifyErrorResponse,
+  SpotifyQueueItem,
+  SpotifyQueueResponse,
   SpotifySearchResponse,
   SpotifyTrack,
 } from "../types/spotify";
 import { getAccessToken, NotLinkedError } from "./auth";
+import { requesterOf } from "./ledger";
 
 /** Thrown when a specifically-requested track can't be played for the account. */
 export class NotPlayableError extends Error {
@@ -716,10 +719,94 @@ export async function searchTrack(original: string): Promise<Track | undefined> 
   return toTrack(selected);
 }
 
-/** Adds a track URI to the active device's playback queue. */
+/**
+ * Adds a track URI to the active device's playback queue. Resolving means only
+ * that Spotify received the command (its documented 204 is "Command received"),
+ * not that the track was queued; see {@link confirmQueued}.
+ */
 export async function queueTrack(uri: string): Promise<void> {
   const params = new URLSearchParams({ uri });
   await spotifyFetch(`/me/player/queue?${params.toString()}`, "POST");
+}
+
+/**
+ * Waits before each queue read. The first gives Spotify a moment to apply the
+ * add; the later ones cover a queue that is slow to catch up. A request that did
+ * land normally costs only the first.
+ */
+const QUEUE_CHECK_DELAYS_MS = [500, 1000, 2000];
+
+/** Most upcoming items Spotify returns from a queue read (observed, undocumented). */
+const QUEUE_PAGE_SIZE = 20;
+
+/**
+ * - `confirmed`: the track is playing or upcoming.
+ * - `missing`: every read succeeded and none showed the track.
+ * - `unverified`: we could not tell, so Spotify's acceptance of the add stands.
+ */
+export type QueueCheck = "confirmed" | "missing" | "unverified";
+
+/**
+ * Whether a queue entry is the requested track. Spotify may substitute another
+ * release of the same recording under a different URI, so the same title by the
+ * same primary artist counts too.
+ */
+function isSameTrack(item: SpotifyQueueItem | null, track: Track): boolean {
+  if (!item) {
+    return false;
+  }
+  return (
+    item.uri === track.uri ||
+    (item.name === track.name &&
+      track.artistIds[0] !== undefined &&
+      item.artists?.[0]?.id === track.artistIds[0])
+  );
+}
+
+/**
+ * Reads the queue back to check that a just-added track is really there. Never
+ * throws: the add was already accepted, so failing to read is `unverified`, not a
+ * failed request.
+ */
+export async function confirmQueued(track: Track): Promise<QueueCheck> {
+  let upcoming: SpotifyQueueItem[] = [];
+  for (const delayMs of QUEUE_CHECK_DELAYS_MS) {
+    await new Promise((resolve) => setTimeout(resolve, delayMs));
+
+    let data: SpotifyQueueResponse | undefined;
+    try {
+      ({ data } = await spotifyFetch<SpotifyQueueResponse>("/me/player/queue"));
+    } catch (error) {
+      logger.warn(`Could not read the Spotify queue to confirm a request: ${String(error)}`);
+      return "unverified";
+    }
+    if (!Array.isArray(data?.queue)) {
+      logger.warn("Could not confirm a request: Spotify returned no queue");
+      return "unverified";
+    }
+
+    upcoming = data.queue;
+    if ([data.currently_playing, ...upcoming].some((item) => isSameTrack(item, track))) {
+      return "confirmed";
+    }
+    // Queued items precede playlist items, so when a full page still ends on a
+    // request of ours, the queue runs past what we can see and so may this track.
+    // A full page alone proves nothing: playlist tracks routinely pad it out.
+    const last = upcoming[upcoming.length - 1];
+    if (upcoming.length >= QUEUE_PAGE_SIZE && requesterOf(last.uri) !== undefined) {
+      logger.debug("Could not confirm a request: the queue is longer than Spotify reports");
+      return "unverified";
+    }
+  }
+
+  logger.debug(
+    `Queued track never appeared in the Spotify queue: ${JSON.stringify({
+      uri: track.uri,
+      name: track.name,
+      upcoming: upcoming.map((item) => ({ uri: item.uri, name: item.name })),
+    })}`
+  );
+  return "missing";
 }
 
 /** Advances to the next track. */

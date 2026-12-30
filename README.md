@@ -16,6 +16,8 @@ and playback.
   `errorReason`, so you can branch on one condition (to refund a redemption, for example).
   - A **blocklist** of terms, artists, and tracks, set per effect and globally. Terms are pre-filled
     with `karaoke`, `instrumental`, and `inst.`
+  - **Queue confirmation**: the Spotify queue is read back after each request, so a song Spotify
+    silently dropped is reported as a failure (`not-queued`) instead of a success
   - An **allow explicit tracks** toggle per effect, off by default
   - **Jukebox protection**: cooldowns on the same track, on an artist for everyone, and on an
     artist per viewer, so one band can't take over the queue. There's also a **maximum track
@@ -127,13 +129,18 @@ Wire the effects into your own command. A typical song-request command (`!sr`):
 
 ### Request Song outputs
 
-| Output                                  | Meaning                                                                                                                                                                                                                                                     |
-| --------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `success`                               | `true` if the track passed moderation and was queued                                                                                                                                                                                                        |
-| `trackUri` / `trackName` / `artistName` | The matched track (empty on failure). On `blocked-artist`, `artistName` is the artist that was blocked, even when it's a featured credit.                                                                                                                    |
-| `errorReason`                           | `not-found` · `not-playable` · `blocked-term` · `blocked-artist` · `blocked-track` · `explicit` · `too-long` · `recently-played` · `artist-recently-played` · `user-artist-recently-played` · `no-active-device` · `not-premium` · `not-linked` · `unknown` |
-| `errorText`                             | A friendly explanation of the failure, ready to send to chat (empty on success)                                                                                                                                                                             |
-| `errorCooldown`                         | Seconds until the reported cooldown expires. `0` when the failure wasn't a cooldown.                                                                                                                                                                        |
+| Output                                  | Meaning                                                                                                                                                                                                                                                                    |
+| --------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `success`                               | `true` if the track passed moderation and is in the queue                                                                                                                                                                                                                  |
+| `trackUri` / `trackName` / `artistName` | The matched track (empty on failure). On `blocked-artist`, `artistName` is the artist that was blocked, even when it's a featured credit.                                                                                                                                  |
+| `errorReason`                           | `not-found` · `not-playable` · `blocked-term` · `blocked-artist` · `blocked-track` · `explicit` · `too-long` · `recently-played` · `artist-recently-played` · `user-artist-recently-played` · `not-queued` · `no-active-device` · `not-premium` · `not-linked` · `unknown` |
+| `errorText`                             | A friendly explanation of the failure, ready to send to chat (empty on success)                                                                                                                                                                                            |
+| `errorCooldown`                         | Seconds until the reported cooldown expires. `0` when the failure wasn't a cooldown.                                                                                                                                                                                       |
+
+`not-queued` means Spotify accepted the song but it never appeared in the queue. No cooldown starts,
+so the viewer can ask again. Checking takes about half a second, or up to about four seconds when the
+song is missing. If the queue can't be read, or is longer than the 20 or so songs Spotify shows, the
+request counts as queued.
 
 ### Get Current Track outputs
 

@@ -119,3 +119,39 @@ describe("clear", () => {
     expect(remainingMs(userArtistKey("alice", ARTIST), 5000, 1000)).toBe(0);
   });
 });
+
+describe("undoing a record", () => {
+  beforeEach(() => clear());
+
+  it("removes every key it wrote", () => {
+    record(URI, "alice", ARTIST, 1000)();
+
+    expect(requesterOf(URI)).toBeUndefined();
+    expect(remainingMs(artistKey(ARTIST), 5000, 1000)).toBe(0);
+    expect(remainingMs(userArtistKey("alice", ARTIST), 5000, 1000)).toBe(0);
+  });
+
+  it("restores an earlier cooldown", () => {
+    record("spotify:track:0", "bob", ARTIST, 1000);
+    record(URI, "alice", ARTIST, 2000)();
+
+    expect(remainingMs(artistKey(ARTIST), 5000, 2000)).toBe(4000);
+  });
+
+  it("leaves a later request's entry alone", () => {
+    const undo = record(URI, "alice", ARTIST, 1000);
+    record("spotify:track:2", "bob", ARTIST, 2000);
+    undo();
+
+    expect(remainingMs(artistKey(ARTIST), 5000, 2000)).toBe(5000);
+  });
+
+  it("does not bring back an entry that was itself undone", () => {
+    const undoFirst = record(URI, "alice", ARTIST, 1000);
+    const undoSecond = record("spotify:track:2", "bob", ARTIST, 2000);
+    undoFirst();
+    undoSecond();
+
+    expect(remainingMs(artistKey(ARTIST), 5000, 2000)).toBe(0);
+  });
+});

@@ -1,6 +1,6 @@
 import { Effects } from "@crowbartools/firebot-custom-scripts-types/types/effects";
 import { getParams, logger } from "../../modules";
-import { queueTrack, searchTrack, toErrorReason } from "../../services/api";
+import { confirmQueued, queueTrack, searchTrack, toErrorReason } from "../../services/api";
 import { errorTextFor } from "../../services/errorText";
 import { record } from "../../services/ledger";
 import {
@@ -119,7 +119,7 @@ export const requestSongEffect: Effects.EffectType<Model, unknown, Outputs> = {
     outputs: [
       {
         label: "Success",
-        description: "Whether the track passed moderation and was queued.",
+        description: "Whether the track passed moderation and is in the Spotify queue.",
         defaultName: "success",
       },
       {
@@ -139,7 +139,7 @@ export const requestSongEffect: Effects.EffectType<Model, unknown, Outputs> = {
           "Why the request failed: not-found, not-playable, blocked-term, blocked-artist, " +
           "blocked-track, explicit, too-long, " +
           "recently-played, artist-recently-played, user-artist-recently-played, " +
-          "no-active-device, not-premium, not-linked, unknown.",
+          "not-queued, no-active-device, not-premium, not-linked, unknown.",
         defaultName: "errorReason",
       },
       {
@@ -321,9 +321,18 @@ export const requestSongEffect: Effects.EffectType<Model, unknown, Outputs> = {
       }
 
       await queueTrack(track.uri);
-      // Atomic with the checks above: record only what was actually queued. Writes
-      // are unconditional — a disabled window here must not hole another effect's.
-      record(track.uri, requestedBy, track.artistIds[0]);
+      // Recorded before confirming, not after: confirming takes seconds, and a
+      // second request for this track in that time must still hit the cooldowns.
+      // Writes are unconditional — a disabled window here must not hole another
+      // effect's.
+      const undoRecord = record(track.uri, requestedBy, track.artistIds[0]);
+
+      // Spotify accepts adds it then drops, so check before telling the viewer.
+      // Not retried: a late arrival would then play twice.
+      if ((await confirmQueued(track)) === "missing") {
+        undoRecord();
+        return reject("not-queued", track);
+      }
 
       return {
         success: true,

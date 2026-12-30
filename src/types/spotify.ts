@@ -60,6 +60,19 @@ export interface SpotifyCurrentlyPlayingResponse {
   item: SpotifyTrack | null;
 }
 
+/** An entry in the playback queue. Episodes appear here too, and carry no `artists`. */
+export type SpotifyQueueItem = Pick<SpotifyTrack, "uri" | "name"> &
+  Partial<Pick<SpotifyTrack, "artists">>;
+
+export interface SpotifyQueueResponse {
+  currently_playing: SpotifyQueueItem | null;
+  /**
+   * What plays next: explicitly queued items first, then upcoming tracks from
+   * the playlist or album. Spotify does not say which is which.
+   */
+  queue: SpotifyQueueItem[];
+}
+
 /** Spotify error envelope (player endpoints include a `reason` code). */
 export interface SpotifyErrorResponse {
   error?: {
