@@ -1,6 +1,6 @@
 import { num, requestSongEffect } from "./requestSongEffect";
 import { getParams } from "../../modules";
-import { queueTrack, searchTrack } from "../../services/api";
+import { confirmQueued, queueTrack, searchTrack } from "../../services/api";
 import { clear as clearLedger } from "../../services/ledger";
 import { Track } from "../../shared/types";
 
@@ -19,6 +19,7 @@ jest.mock("../../services/api", () => ({
   ...jest.requireActual("../../services/api"),
   searchTrack: jest.fn(),
   queueTrack: jest.fn(),
+  confirmQueued: jest.fn(),
 }));
 
 const track = (over: Partial<Track> = {}): Track => ({
@@ -67,6 +68,7 @@ beforeEach(() => {
   clearLedger();
   (searchTrack as jest.Mock).mockResolvedValue(track());
   (queueTrack as jest.Mock).mockResolvedValue(undefined);
+  (confirmQueued as jest.Mock).mockResolvedValue("confirmed");
   // Default: no global blocklist. Tests that need one override this.
   (getParams as jest.Mock).mockReturnValue({});
 });
@@ -123,6 +125,45 @@ describe("requestSongEffect success", () => {
     expect(outputs.errorReason).toBe("");
     expect(outputs.errorText).toBe("");
     expect(outputs.errorCooldown).toBe(0);
+  });
+});
+
+describe("queue confirmation", () => {
+  const LIMITS = { ...NO_LIMITS, noRepeatMinutes: 30, artistCooldownMinutes: 30 };
+
+  it("reports not-queued when the track never shows up, without starting cooldowns", async () => {
+    (confirmQueued as jest.Mock).mockResolvedValueOnce("missing");
+    const { outputs } = await runEffect({ query: "q", ...LIMITS });
+
+    expect(outputs.success).toBe(false);
+    expect(outputs.errorReason).toBe("not-queued");
+    expect(outputs.errorText).toContain("Seven Dollars");
+    expect(queueTrack).toHaveBeenCalledTimes(1);
+
+    const retry = await runEffect({ query: "q", ...LIMITS });
+    expect(retry.outputs.success).toBe(true);
+  });
+
+  it("trusts Spotify's acceptance when the queue could not be checked", async () => {
+    (confirmQueued as jest.Mock).mockResolvedValueOnce("unverified");
+    const { outputs } = await runEffect({ query: "q", ...LIMITS });
+
+    expect(outputs.success).toBe(true);
+    const repeat = await runEffect({ query: "q", ...LIMITS });
+    expect(repeat.outputs.errorReason).toBe("recently-played");
+  });
+
+  it("holds the cooldown while a request is still being confirmed", async () => {
+    let finish: (check: string) => void = () => undefined;
+    (confirmQueued as jest.Mock).mockReturnValueOnce(new Promise((r) => (finish = r)));
+    const first = runEffect({ query: "q", ...LIMITS });
+    await new Promise((r) => setImmediate(r));
+
+    const second = await runEffect({ query: "q", ...LIMITS });
+    expect(second.outputs.errorReason).toBe("recently-played");
+
+    finish("confirmed");
+    expect((await first).outputs.success).toBe(true);
   });
 });
 

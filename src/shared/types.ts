@@ -14,6 +14,7 @@ export type ErrorReason =
   | "recently-played"
   | "artist-recently-played"
   | "user-artist-recently-played"
+  | "not-queued"
   | "no-active-device"
   | "not-premium"
   | "not-linked"

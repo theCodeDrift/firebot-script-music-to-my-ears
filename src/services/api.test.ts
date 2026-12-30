@@ -1,4 +1,5 @@
 import {
+  confirmQueued,
   contentTokens,
   market,
   normalizeQuery,
@@ -16,6 +17,7 @@ import {
   validateMatch,
 } from "./api";
 import { getAccessToken, NotLinkedError } from "./auth";
+import { clear as clearLedger, record } from "./ledger";
 import { SpotifyTrack } from "../types/spotify";
 
 jest.mock("../modules", () => ({
@@ -891,5 +893,122 @@ describe("searchTrack", () => {
 
       expect(String(logger.debug.mock.calls[0][0])).not.toContain("\n");
     });
+  });
+});
+
+describe("confirmQueued", () => {
+  const wanted = {
+    uri: "spotify:track:wanted",
+    name: "Toxic",
+    artist: "Britney Spears",
+    artists: ["Britney Spears"],
+    artistIds: ["britney"],
+    explicit: false,
+    durationMs: 200000,
+  };
+  const item = (uri: string, name = uri, artistId = "someone") => ({
+    uri,
+    name,
+    artists: [{ id: artistId, name: artistId }],
+  });
+  const hit = item(wanted.uri, wanted.name, "britney");
+  const playlist = Array.from({ length: 20 }, (_, i) => item(`spotify:track:playlist${i}`));
+
+  const originalFetch = global.fetch;
+  let fetchMock: jest.Mock;
+
+  const respond = (queue: unknown[], currently_playing?: unknown) =>
+    fetchMock.mockResolvedValueOnce({
+      ok: true,
+      status: 200,
+      json: async () => ({ currently_playing, queue }),
+    });
+
+  const check = async () => {
+    const result = confirmQueued(wanted);
+    await jest.runAllTimersAsync();
+    return result;
+  };
+
+  beforeEach(() => {
+    jest.useFakeTimers();
+    clearLedger();
+    (getAccessToken as jest.Mock).mockResolvedValue("token");
+    fetchMock = jest.fn();
+    global.fetch = fetchMock as unknown as typeof fetch;
+  });
+
+  afterEach(() => {
+    jest.useRealTimers();
+    clearLedger();
+    global.fetch = originalFetch;
+  });
+
+  it("confirms on the first read that shows the track", async () => {
+    respond([hit, ...playlist.slice(1)]);
+
+    expect(await check()).toBe("confirmed");
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    expect(fetchMock.mock.calls[0][0]).toContain("/me/player/queue");
+    expect(fetchMock.mock.calls[0][1].method).toBe("GET");
+  });
+
+  it("confirms a track that has already started playing", async () => {
+    respond([], hit);
+    expect(await check()).toBe("confirmed");
+  });
+
+  it("confirms the same song under a substituted uri", async () => {
+    respond([item("spotify:track:other-release", "Toxic", "britney")]);
+    expect(await check()).toBe("confirmed");
+  });
+
+  it("does not accept a same-named song by someone else, or an episode", async () => {
+    const queue = [
+      item("spotify:track:cover", "Toxic", "cover-band"),
+      { uri: "spotify:episode:e", name: "Toxic" },
+    ];
+    respond(queue);
+    respond(queue);
+    respond(queue);
+    expect(await check()).toBe("missing");
+  });
+
+  it("reads again when the queue is slow to catch up", async () => {
+    respond(playlist);
+    respond([hit, ...playlist]);
+    expect(await check()).toBe("confirmed");
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+  });
+
+  it("is missing after three reads, even when playlist tracks fill the page", async () => {
+    respond(playlist);
+    respond(playlist);
+    respond(playlist);
+    expect(await check()).toBe("missing");
+    expect(fetchMock).toHaveBeenCalledTimes(3);
+  });
+
+  it("is unverified when requests fill the page past what Spotify shows", async () => {
+    record(playlist[19].uri, "viewer");
+    respond(playlist);
+    expect(await check()).toBe("unverified");
+  });
+
+  it("is still missing from a short queue that ends on a request", async () => {
+    const short = playlist.slice(0, 2);
+    record(short[1].uri, "viewer");
+    respond(short);
+    respond(short);
+    respond(short);
+    expect(await check()).toBe("missing");
+  });
+
+  it("is unverified when the queue cannot be read", async () => {
+    fetchMock.mockRejectedValueOnce(new Error("network"));
+    expect(await check()).toBe("unverified");
+
+    fetchMock.mockResolvedValueOnce({ ok: true, status: 204 });
+    expect(await check()).toBe("unverified");
   });
 });

@@ -34,6 +34,7 @@ const TEMPLATES: Record<ErrorReason, string> = {
   "artist-recently-played": "{artistName} was played recently. Try again in {cooldown}.",
   "user-artist-recently-played":
     "You've already requested {artistName} recently. Try again in {cooldown}.",
+  "not-queued": "Spotify didn't add {trackName} to the queue. Please try again.",
   "no-active-device": "Spotify isn't playing on any device right now.",
   "not-premium": "This needs a Spotify Premium account.",
   "not-linked": "Spotify isn't linked yet.",
